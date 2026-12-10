@@ -1,7 +1,52 @@
 import { NextRequest, NextResponse } from "next/server";
+import { spawn } from "child_process";
 import { supabaseAdmin } from "@/lib/supabase-server";
 import { getEvolutionConfig } from "@/lib/accounts";
 import { extFor } from "@/lib/media-cache";
+
+const mp3Cache = new Map<string, Buffer>();
+
+function transcodeToMp3(input: Buffer, cacheKey: string): Promise<Buffer> {
+  const cached = mp3Cache.get(cacheKey);
+  if (cached) return Promise.resolve(cached);
+
+  return new Promise((resolve, reject) => {
+    const ff = spawn("ffmpeg", [
+      "-hide_banner",
+      "-loglevel",
+      "error",
+      "-i",
+      "pipe:0",
+      "-vn",
+      "-acodec",
+      "libmp3lame",
+      "-b:a",
+      "64k",
+      "-f",
+      "mp3",
+      "pipe:1",
+    ]);
+    const chunks: Buffer[] = [];
+    const errs: Buffer[] = [];
+    ff.stdout.on("data", (c: Buffer) => chunks.push(c));
+    ff.stderr.on("data", (c: Buffer) => errs.push(c));
+    ff.on("error", reject);
+    ff.on("close", (code) => {
+      if (code !== 0) {
+        return reject(new Error(Buffer.concat(errs).toString("utf8") || `ffmpeg exit ${code}`));
+      }
+      const out = Buffer.concat(chunks);
+      if (mp3Cache.size >= 30) {
+        const firstKey = mp3Cache.keys().next().value;
+        if (firstKey) mp3Cache.delete(firstKey);
+      }
+      mp3Cache.set(cacheKey, out);
+      resolve(out);
+    });
+    ff.stdin.write(input);
+    ff.stdin.end();
+  });
+}
 
 const DEFAULT_INSTANCE = process.env.EVOLUTION_INSTANCE ?? "super";
 
@@ -93,11 +138,23 @@ function mediaResponse(buf: Buffer, mime: string, rangeHeader: string | null): N
 export async function GET(req: NextRequest) {
   const id = req.nextUrl.searchParams.get("id");
   const acc = req.nextUrl.searchParams.get("a");
+  const format = req.nextUrl.searchParams.get("format");
   if (!id || !/^[A-Za-z0-9_:-]+$/.test(id)) {
     return NextResponse.json({ error: "id inválido" }, { status: 400 });
   }
 
   const rangeHeader = req.headers.get("range");
+  const serveMedia = async (buf: Buffer, mime: string) => {
+    if (format === "mp3" && mime.startsWith("audio/") && mime !== "audio/mpeg") {
+      try {
+        const mp3 = await transcodeToMp3(buf, `${acc ?? ""}:${id}`);
+        return mediaResponse(mp3, "audio/mpeg", rangeHeader);
+      } catch (err: any) {
+        console.error("transcodeToMp3 falhou:", err?.message);
+      }
+    }
+    return mediaResponse(buf, mime, rangeHeader);
+  };
 
   const db = supabaseAdmin();
   let query = db.from("zap_messages").select("raw,instance").eq("message_id", id);
@@ -111,7 +168,7 @@ export async function GET(req: NextRequest) {
     if (blob && !dlErr) {
       const mime = (row?.raw as any)?.mime_type || mimeFromFileName(guardado);
       const arrayBuf = await blob.arrayBuffer();
-      return mediaResponse(Buffer.from(arrayBuf), mime, rangeHeader);
+      return serveMedia(Buffer.from(arrayBuf), mime);
     }
   }
 
@@ -131,7 +188,7 @@ export async function GET(req: NextRequest) {
         .then(() => null);
 
       const arrayBuf = await blob.arrayBuffer();
-      return mediaResponse(Buffer.from(arrayBuf), mime, rangeHeader);
+      return serveMedia(Buffer.from(arrayBuf), mime);
     }
   }
 
@@ -170,7 +227,7 @@ export async function GET(req: NextRequest) {
       .eq("message_id", id)
       .then(() => null);
 
-    return mediaResponse(buf, mimetype, rangeHeader);
+    return serveMedia(buf, mimetype);
   } catch (e: any) {
     return NextResponse.json({ error: e?.message || "falha ao buscar mídia" }, { status: 500 });
   }

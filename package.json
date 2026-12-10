@@ -16,7 +16,6 @@
     "@supabase/supabase-js": "^2.110.2",
     "@types/web-push": "^3.6.4",
     "next": "^15",
-    "ogg-opus-decoder": "^1.7.5",
     "react": "^19",
     "react-dom": "^19",
     "socket.io-client": "^4.8.3",
