@@ -22,6 +22,7 @@ import { useQuickReplies } from "@/hooks/useQuickReplies";
 import { useReactions } from "@/hooks/useReactions";
 import { jidToLabel } from "@/lib/normalize";
 import type { ZapMessage } from "@/lib/types";
+import AudioMessage from "@/components/AudioMessage";
 
 const REACT_EMOJIS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
 
@@ -405,12 +406,9 @@ export default function ChatPage({ params }: { params: Promise<{ instance: strin
                     />
                   )}
                   {m.type === "audio" && !m.message_id.startsWith("local-") && (
-                    <audio
-                      controls
-                      preload="metadata"
+                    <AudioMessage
                       src={`/api/media?id=${encodeURIComponent(m.message_id)}&a=${encodeURIComponent(m.instance)}`}
-                      className="mb-1 h-10 max-w-full"
-                      style={{ minWidth: "230px" }}
+                      fallbackText={m.content ?? undefined}
                     />
                   )}
                   {m.type === "video" && !m.message_id.startsWith("local-") && (

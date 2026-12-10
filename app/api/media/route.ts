@@ -33,6 +33,58 @@ function mimeFromFileName(name: string, fallback = "image/jpeg"): string {
   return MIME_BY_EXT[ext] ?? fallback;
 }
 
+/**
+ * Builds a media response with HTTP Range support (206 Partial Content),
+ * required by Safari/iOS for <audio>/<video> playback and seeking.
+ */
+function mediaResponse(buf: Buffer, mime: string, rangeHeader: string | null): NextResponse {
+  const total = buf.length;
+  const baseHeaders: Record<string, string> = {
+    "Content-Type": mime,
+    "Accept-Ranges": "bytes",
+    "Cache-Control": "public, max-age=31536000, immutable",
+  };
+
+  if (rangeHeader) {
+    const match = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
+    if (match && total > 0 && (match[1] !== "" || match[2] !== "")) {
+      const start =
+        match[1] === ""
+          ? Math.max(0, total - Number(match[2]))
+          : Number(match[1]);
+      const end =
+        match[1] === "" || match[2] === ""
+          ? total - 1
+          : Math.min(Number(match[2]), total - 1);
+
+      if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= total || end < start) {
+        return new NextResponse(null, {
+          status: 416,
+          headers: { ...baseHeaders, "Content-Range": `bytes */${total}` },
+        });
+      }
+
+      const chunk = buf.subarray(start, end + 1);
+      return new NextResponse(new Uint8Array(chunk), {
+        status: 206,
+        headers: {
+          ...baseHeaders,
+          "Content-Range": `bytes ${start}-${end}/${total}`,
+          "Content-Length": String(chunk.length),
+        },
+      });
+    }
+  }
+
+  return new NextResponse(new Uint8Array(buf), {
+    status: 200,
+    headers: {
+      ...baseHeaders,
+      "Content-Length": String(total),
+    },
+  });
+}
+
 // Serve a mídia de uma mensagem.
 // 1º tenta baixar do bucket chat_media (com cache HTTP imutável no navegador);
 // 2º se não estiver com o nome guardado, busca no bucket pelo message_id;
@@ -44,6 +96,8 @@ export async function GET(req: NextRequest) {
   if (!id || !/^[A-Za-z0-9_:-]+$/.test(id)) {
     return NextResponse.json({ error: "id inválido" }, { status: 400 });
   }
+
+  const rangeHeader = req.headers.get("range");
 
   const db = supabaseAdmin();
   let query = db.from("zap_messages").select("raw,instance").eq("message_id", id);
@@ -57,12 +111,7 @@ export async function GET(req: NextRequest) {
     if (blob && !dlErr) {
       const mime = (row?.raw as any)?.mime_type || mimeFromFileName(guardado);
       const arrayBuf = await blob.arrayBuffer();
-      return new NextResponse(Buffer.from(arrayBuf), {
-        headers: {
-          "Content-Type": mime,
-          "Cache-Control": "public, max-age=31536000, immutable",
-        },
-      });
+      return mediaResponse(Buffer.from(arrayBuf), mime, rangeHeader);
     }
   }
 
@@ -82,12 +131,7 @@ export async function GET(req: NextRequest) {
         .then(() => null);
 
       const arrayBuf = await blob.arrayBuffer();
-      return new NextResponse(Buffer.from(arrayBuf), {
-        headers: {
-          "Content-Type": mime,
-          "Cache-Control": "public, max-age=31536000, immutable",
-        },
-      });
+      return mediaResponse(Buffer.from(arrayBuf), mime, rangeHeader);
     }
   }
 
@@ -126,12 +170,7 @@ export async function GET(req: NextRequest) {
       .eq("message_id", id)
       .then(() => null);
 
-    return new NextResponse(buf, {
-      headers: {
-        "Content-Type": mimetype,
-        "Cache-Control": "public, max-age=31536000, immutable",
-      },
-    });
+    return mediaResponse(buf, mimetype, rangeHeader);
   } catch (e: any) {
     return NextResponse.json({ error: e?.message || "falha ao buscar mídia" }, { status: 500 });
   }
