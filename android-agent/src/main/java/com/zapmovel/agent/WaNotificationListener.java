@@ -197,13 +197,17 @@ public class WaNotificationListener extends NotificationListenerService {
                         pendentes.add(new Object[]{msgId, uri, mime});
                     }
                 } else {
-                    adicionar(lote, jid, nome, texto, ts, grupo, "text", texto);
+                    String chaveTexto = isRotuloMidia(texto) ? "" : texto;
+                    adicionar(lote, jid, nome, texto, ts, grupo, "text", chaveTexto);
                 }
             }
         } else {
             // Notificação sem MessagingStyle: sobra o texto simples.
             String texto = texto(extras.getCharSequence(Notification.EXTRA_TEXT));
-            if (!texto.isEmpty()) adicionar(lote, jid, titulo, texto, quando, grupo, "text", texto);
+            if (!texto.isEmpty()) {
+                String chaveTexto = isRotuloMidia(texto) ? "" : texto;
+                adicionar(lote, jid, titulo, texto, quando, grupo, "text", chaveTexto);
+            }
         }
 
         Log.i(Sender.TAG, "conversa " + jid + " -> " + lote.size() + " mensagem(ns) nova(s)");
@@ -248,6 +252,22 @@ public class WaNotificationListener extends NotificationListenerService {
          .append('}');
         lote.add(j.toString());
         return msgId;
+    }
+
+    /**
+     * Detecta rótulos de mídia gerados pelo WhatsApp quando a notificação ainda
+     * não trouxe a URI do arquivo ("📷 Enviou uma foto", etc.). Usar "" na
+     * dedupeKey garante que a 1ª notificação (sem URI) e a 2ª (com URI) ou o
+     * msgstore gerem o mesmo message_id sem duplicar a bolha.
+     */
+    private static boolean isRotuloMidia(String texto) {
+        return texto.startsWith("📷 ")
+            || texto.startsWith("🎬 ")
+            || texto.startsWith("🎥 ")
+            || texto.startsWith("🎤 ")
+            || texto.startsWith("🎵 ")
+            || texto.startsWith("📄 ")
+            || texto.startsWith("💟 ");
     }
 
     /** message_type do WhatsApp não vem na notificação; deduzimos pelo mime. */
